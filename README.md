@@ -1,10 +1,22 @@
 # Mars Colony Manager
 
-I built Mars Colony Manager as a seven-sol survival game in Kotlin with Jetpack Compose. I extended the midterm version with Room storage and a Maintenance tab where I can create work orders, track progress, and review what happened.
+I built Mars Colony Manager as a seven-sol survival game in Kotlin with Jetpack Compose. I extended the midterm version with Room storage and a Maintenance tab where I can create work orders, track progress, and review what happened. I can also browse NASA Mars rover panoramas from the Colony screen.
+
+## Mars Archive
+
+I open **Colony → Browse Mars Archive** to see panoramas from NASA’s Mars rovers. Each result shows available imagery, a title, a date, a credit, and a short description. **View on NASA** opens the full source record.
+
+The archive uses NASA’s keyless image search endpoint. I fetch the first 20 matches for `Mars rover panorama` and display them in a `LazyColumn` keyed by NASA ID. **Refresh** fetches the results again. If a request fails or comes back empty, the screen explains what happened and offers **Try again**. [NASA Image and Video Library API](https://images.nasa.gov/docs/images.nasa.gov_api_docs.pdf)
+
+```text
+GET https://images-api.nasa.gov/search?q=Mars+rover+panorama&media_type=image&page_size=20
+```
+
+Retrofit runs the request as a suspend function, and Gson maps the JSON into Kotlin response classes. My repository converts the response into gallery items. The ViewModel uses a coroutine to load them and exposes loading, success, and error states through `StateFlow`.
 
 ## What I added
 
-- I added a **Maintenance** tab with a work-order list, individual order details, and a shared create/edit form. The list uses a `LazyColumn` keyed by each order's Room ID. Navigation Compose uses that ID to open the corresponding order.
+- I added a **Maintenance** tab with a work-order list, individual order details, and a shared create/edit form. The list uses a `LazyColumn` keyed by each order's Room ID. Navigation Compose uses that ID to open the corresponding order. The Maintenance label automatically fits the available width on narrow screens.
 - I added a work-order workflow that moves from **Planned** to **In progress** and finally to **Completed**. To complete a job, I first start it and then check **Parts ready** and **Safety checked**. I can clear either check while the job is in progress.
 - I added a timestamped history of creation, edits, checklist changes, and status changes. I can delete an order and its history after confirming the action.
 - I added local storage for the expedition and maintenance records. When I reopen the app, I can see saved orders, activity history, reports, resources, and mission progress. An unfinished mission resumes from its saved progress.
@@ -54,15 +66,19 @@ I kept the original activity, model, ViewModel, screen, component, and theme fol
 
 | File or package | Role |
 |---|---|
-| `MainActivity.kt` | Hosts the app and connects the expedition and maintenance destinations with Navigation Compose |
+| `MainActivity.kt` | Hosts the app and connects the expedition, Maintenance, and Mars Archive destinations with Navigation Compose |
 | `ui/screens/` and `ui/components/` | Display state and send button clicks, form changes, and other events back through callbacks |
 | `viewmodel/ColonyViewModel.kt` | Runs the mission timer and saves the expedition through the repository |
 | `viewmodel/WorkOrderViewModel.kt` | Exposes the work-order list and details and handles status, checklist, and delete actions |
 | `viewmodel/WorkOrderFormViewModel.kt` | Holds the create/edit form state, validates fields, and handles save |
-| `model/` | Contains the game and work-order models and the expedition rules |
+| `model/` | Contains the game, work-order, and Mars photo models and the expedition rules |
 | `data/ColonyDatabase.kt` | Opens the local Room database, which stores work orders, activity entries, expedition progress, and mission reports |
 | `data/WorkOrderRepository.kt`, `data/WorkOrderDao.kt` | Read and write orders and their history |
 | `data/ColonyRepository.kt`, `data/ExpeditionDao.kt` | Read and write the expedition and its reports |
+| `ui/screens/MarsArchiveScreen.kt` | Shows the loading state, image gallery, and retryable errors |
+| `viewmodel/MarsArchiveViewModel.kt` | Loads and refreshes the archive and exposes its current UI state |
+| `data/MarsArchiveRepository.kt` | Requests the NASA search and converts its results into gallery items |
+| `data/remote/` | Defines the Retrofit endpoint and Kotlin classes for the NASA JSON response |
 
 I collect ViewModel `StateFlow` in Compose with `collectAsStateWithLifecycle()`. Screen callbacks call ViewModel methods. The repositories use Room DAOs to read and write data. Room `Flow` then sends the latest stored orders to the ViewModels, so a change on the detail screen appears on the list automatically. For an order update with a history entry, I use a database transaction so both changes are saved together.
 
@@ -93,4 +109,3 @@ I collect ViewModel `StateFlow` in Compose with `collectAsStateWithLifecycle()`.
 ![Midterm mission screen](Screenshots/2.png)
 
 ![Midterm landscape layout](Screenshots/3.png)
-

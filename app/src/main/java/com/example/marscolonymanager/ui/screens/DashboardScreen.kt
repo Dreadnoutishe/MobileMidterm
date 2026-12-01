@@ -17,7 +17,12 @@ import com.example.marscolonymanager.ui.components.*
 import com.example.marscolonymanager.ui.theme.*
 
 @Composable
-fun DashboardScreen(colony: ColonyState, onMissions: () -> Unit, onReports: () -> Unit) {
+fun DashboardScreen(
+    colony: ColonyState,
+    onMissions: () -> Unit,
+    onReports: () -> Unit,
+    onArchive: () -> Unit
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         SectionLabel("ARES-1 / SURVIVAL EXPEDITION", MarsOrange)
         Text("Seven sols.\nOne colony.", style = MaterialTheme.typography.headlineLarge)
@@ -35,6 +40,15 @@ fun DashboardScreen(colony: ColonyState, onMissions: () -> Unit, onReports: () -
                     if (index < colony.completedSols) MarsOrange else SpaceSurfaceVariant, RoundedCornerShape(5.dp))) }
             }
             Text("${colony.completedSols} of 7 sols completed · ${colony.researchPoints} research", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+        }
+        OutlinedButton(
+            onClick = onArchive,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Browse Mars Archive")
         }
         SectionLabel("COLONY RESERVES")
         BoxWithConstraints {

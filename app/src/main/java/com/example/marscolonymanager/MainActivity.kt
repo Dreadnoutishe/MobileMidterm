@@ -1,5 +1,6 @@
 package com.example.marscolonymanager
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +8,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -18,7 +21,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -30,12 +37,15 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.example.marscolonymanager.data.ColonyDatabase
 import com.example.marscolonymanager.data.ColonyRepository
+import com.example.marscolonymanager.data.MarsArchiveRepository
 import com.example.marscolonymanager.data.WorkOrderRepository
+import com.example.marscolonymanager.data.remote.NasaImageApi
 import com.example.marscolonymanager.model.ColonyState
 import com.example.marscolonymanager.ui.components.SectionLabel
 import com.example.marscolonymanager.ui.screens.*
 import com.example.marscolonymanager.ui.theme.*
 import com.example.marscolonymanager.viewmodel.ColonyViewModel
+import com.example.marscolonymanager.viewmodel.MarsArchiveViewModel
 import com.example.marscolonymanager.viewmodel.WorkOrderFormViewModel
 import com.example.marscolonymanager.viewmodel.WorkOrderViewModel
 import kotlinx.coroutines.launch
@@ -43,6 +53,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val database by lazy { ColonyDatabase.getInstance(applicationContext) }
     private val workOrders by lazy { WorkOrderRepository(database) }
+    private val marsArchiveRepository by lazy { MarsArchiveRepository(NasaImageApi.create()) }
+    private val marsArchiveFactory = viewModelFactory {
+        initializer { MarsArchiveViewModel(marsArchiveRepository) }
+    }
     private val colonyViewModel: ColonyViewModel by viewModels {
         viewModelFactory {
             initializer { ColonyViewModel(createSavedStateHandle(), ColonyRepository(database)) }
@@ -52,10 +66,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MarsColonyManagerTheme { ColonyApp(colonyViewModel, workOrders) } }
+        setContent { MarsColonyManagerTheme { ColonyApp(colonyViewModel, workOrders, marsArchiveFactory) } }
     }
 }
 
+private const val MARS_ARCHIVE = "mars_archive"
 private const val MAINTENANCE = "maintenance"
 private const val NEW_ORDER = "maintenance/new"
 private const val ORDER_DETAIL = "maintenance/detail/{orderId}"
@@ -64,14 +79,20 @@ private const val EDIT_ORDER = "maintenance/edit/{orderId}"
 private data class ColonyTab(val route: String, val title: String, val icon: ImageVector)
 
 @Composable
-private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepository) {
+private fun ColonyApp(
+    viewModel: ColonyViewModel,
+    workOrders: WorkOrderRepository,
+    marsArchiveFactory: ViewModelProvider.Factory
+) {
     val expedition by viewModel.uiState.collectAsStateWithLifecycle()
     val colony = expedition.colony
     val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route ?: "colony"
     val isMaintenance = currentRoute.startsWith(MAINTENANCE)
-    val hasBack = isMaintenance && currentRoute != MAINTENANCE
+    val isArchive = currentRoute == MARS_ARCHIVE
+    val hasBack = isArchive || (isMaintenance && currentRoute != MAINTENANCE)
+    val isExpeditionTab = !isMaintenance && !isArchive
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var selectedCrewId by rememberSaveable { mutableIntStateOf(2) }
@@ -104,8 +125,8 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
         }
     }
 
-    LaunchedEffect(colony?.isFinished, isMaintenance) {
-        if (colony?.isFinished == true && !resultShown && !isMaintenance) {
+    LaunchedEffect(colony?.isFinished, isExpeditionTab) {
+        if (colony?.isFinished == true && !resultShown && isExpeditionTab) {
             resultShown = true
             navigate("reports")
         }
@@ -118,13 +139,14 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
         previousCompletedSols = colony.completedSols
         if (previous != null && colony.completedSols > previous) {
             val report = colony.reports.last()
-            if (!colony.isFinished || isMaintenance) {
+            if (!colony.isFinished || !isExpeditionTab) {
                 showMessage("Sol ${report.sol} complete · +${report.researchGain} research")
             }
         }
     }
 
     val screenTitle = when (currentRoute) {
+        MARS_ARCHIVE -> "Mars Archive"
         NEW_ORDER -> "New work order"
         ORDER_DETAIL -> "Work order"
         EDIT_ORDER -> "Edit work order"
@@ -150,7 +172,7 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
                             SectionLabel("MARS COLONY MANAGER", MarsOrange)
                             Text(screenTitle, style = MaterialTheme.typography.titleLarge)
                         }
-                        if (!isMaintenance) {
+                        if (isExpeditionTab) {
                             IconButton(onClick = { showHelp = true }) {
                                 Icon(Icons.AutoMirrored.Rounded.HelpOutline, "How to play", tint = TextSecondary)
                             }
@@ -168,7 +190,16 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
                                     selected = currentRoute == tab.route,
                                     onClick = { navigate(tab.route) },
                                     icon = { Icon(tab.icon, null) },
-                                    label = { Text(tab.title, maxLines = 1, softWrap = false) }
+                                    label = {
+                                        BasicText(
+                                            text = tab.title,
+                                            modifier = Modifier.padding(horizontal = 2.dp),
+                                            style = LocalTextStyle.current.copy(color = LocalContentColor.current, letterSpacing = 0.sp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            autoSize = TextAutoSize.StepBased(8.sp, 12.sp, 0.25.sp)
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -179,7 +210,12 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
                 NavHost(navController, startDestination = "colony", modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                     composable("colony") {
                         ExpeditionContent(colony, expedition.storageError, viewModel::retryLoad) {
-                            DashboardScreen(it, onMissions = { navigate("missions") }, onReports = { navigate("reports") })
+                            DashboardScreen(
+                                it,
+                                onMissions = { navigate("missions") },
+                                onReports = { navigate("reports") },
+                                onArchive = { navController.navigate(MARS_ARCHIVE) { launchSingleTop = true } }
+                            )
                         }
                     }
                     composable("missions") {
@@ -201,6 +237,24 @@ private fun ColonyApp(viewModel: ColonyViewModel, workOrders: WorkOrderRepositor
                         ExpeditionContent(colony, expedition.storageError, viewModel::retryLoad) {
                             ReportsScreen(it, onMissions = { navigate("missions") }, onRestart = { showReset = true })
                         }
+                    }
+                    composable(MARS_ARCHIVE) {
+                        val screenModel: MarsArchiveViewModel = viewModel(factory = marsArchiveFactory)
+                        val state by screenModel.uiState.collectAsStateWithLifecycle()
+                        val uriHandler = LocalUriHandler.current
+                        MarsArchiveScreen(
+                            state = state,
+                            onReload = screenModel::loadPhotos,
+                            onOpenPhoto = { id ->
+                                val uri = Uri.Builder().scheme("https").authority("images.nasa.gov")
+                                    .appendPath("details").appendPath(id).build()
+                                try {
+                                    uriHandler.openUri(uri.toString())
+                                } catch (_: IllegalArgumentException) {
+                                    showMessage("A browser is needed to open the NASA record.")
+                                }
+                            }
+                        )
                     }
                     composable(MAINTENANCE) {
                         val screenModel: WorkOrderViewModel = viewModel(
