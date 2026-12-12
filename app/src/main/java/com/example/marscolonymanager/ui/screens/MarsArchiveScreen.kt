@@ -5,8 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,11 +18,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -34,22 +36,31 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.example.marscolonymanager.background.ArchiveRefreshProgress
 import com.example.marscolonymanager.model.MarsPhoto
 import com.example.marscolonymanager.ui.components.ColonyPanel
+import com.example.marscolonymanager.ui.theme.CriticalColor
 import com.example.marscolonymanager.ui.theme.MarsOrange
 import com.example.marscolonymanager.ui.theme.SpaceOutline
 import com.example.marscolonymanager.ui.theme.SpaceSurface
 import com.example.marscolonymanager.ui.theme.SpaceSurfaceVariant
 import com.example.marscolonymanager.ui.theme.TextSecondary
 import com.example.marscolonymanager.viewmodel.MarsArchiveUiState
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
 internal fun MarsArchiveScreen(
     state: MarsArchiveUiState,
-    onReload: () -> Unit,
-    onOpenPhoto: (String) -> Unit
+    signedIn: Boolean,
+    savedPhotoIds: Set<String>,
+    notebookBusy: Boolean,
+    onRefresh: () -> Unit,
+    onOpenPhoto: (String) -> Unit,
+    onNotebook: () -> Unit,
+    onSave: (MarsPhoto) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -59,62 +70,82 @@ internal fun MarsArchiveScreen(
         item(key = "archive_header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Mars rover panoramas", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "Images and records from NASA’s Image and Video Library.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
-                if (state is MarsArchiveUiState.Success && state.photos.isNotEmpty()) {
-                    OutlinedButton(onClick = onReload) {
+                Text("Images and records from NASA’s Image and Video Library.",
+                    style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRefresh, enabled = state.progress == ArchiveRefreshProgress.Idle) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("Refresh", modifier = Modifier.padding(start = 8.dp))
+                        Text(if (state.error != null) "Try again" else "Refresh", modifier = Modifier.padding(start = 6.dp))
+                    }
+                    TextButton(onClick = onNotebook) {
+                        Text(if (signedIn) "Field Notebook" else "Sign in to save")
+                    }
+                }
+                state.lastRefresh?.let { timestamp ->
+                    val updated = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+                    Text("Last updated $updated", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                when (state.progress) {
+                    ArchiveRefreshProgress.Queued -> Text(
+                        "Refresh queued. It will run when a connection is available.",
+                        style = MaterialTheme.typography.bodyMedium, color = TextSecondary
+                    )
+                    ArchiveRefreshProgress.Running -> {
+                        Text("Fetching records from NASA…", color = TextSecondary)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    ArchiveRefreshProgress.Idle -> if (state.readingCache) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
             }
         }
-
-        when (state) {
-            MarsArchiveUiState.Loading -> item(key = "archive_loading") {
+        state.error?.let { error ->
+            item(key = "archive_error") {
                 ColonyPanel(Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Text(if (state.photos.isNotEmpty()) "Showing the saved archive" else "Couldn’t load the archive",
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(error, color = CriticalColor)
+                }
+            }
+        }
+        if (state.photos.isEmpty() && state.progress == ArchiveRefreshProgress.Idle &&
+            !state.readingCache && state.error == null) {
+            item(key = "archive_empty") {
+                ColonyPanel(Modifier.fillMaxWidth()) {
+                    Text("No panoramas available", style = MaterialTheme.typography.titleMedium)
+                    Text("Use Refresh to check NASA for imagery.", color = TextSecondary)
+                }
+            }
+        }
+        items(state.photos, key = { "photo_${it.id}" }) { photo ->
+            MarsPhotoCard(photo, onOpen = { onOpenPhoto(photo.id) }, actions = {
+                if (signedIn) {
+                    val saved = photo.id in savedPhotoIds
+                    TextButton(
+                        onClick = { if (saved) onNotebook() else onSave(photo) },
+                        enabled = saved || !notebookBusy
                     ) {
-                        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
-                        Text("Loading NASA images…", style = MaterialTheme.typography.bodyLarge)
+                        Icon(
+                            if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = null, modifier = Modifier.size(18.dp)
+                        )
+                        Text(if (saved) "Saved" else "Save", modifier = Modifier.padding(start = 4.dp))
                     }
                 }
-            }
-
-            is MarsArchiveUiState.Error -> item(key = "archive_error") {
-                ArchiveNotice("Couldn’t load the archive", state.message, onReload)
-            }
-
-            is MarsArchiveUiState.Success -> {
-                if (state.photos.isEmpty()) {
-                    item(key = "archive_empty") {
-                        ArchiveNotice("No images found", "NASA returned an empty list for Mars rover panoramas.", onReload)
-                    }
-                }
-                items(state.photos, key = { "photo_${it.id}" }) { photo ->
-                    MarsPhotoCard(photo, onOpen = { onOpenPhoto(photo.id) })
-                }
-            }
+            })
         }
     }
 }
 
 @Composable
-private fun ArchiveNotice(title: String, message: String, onRetry: () -> Unit) {
-    ColonyPanel(Modifier.fillMaxWidth()) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        Button(onClick = onRetry) { Text("Try again") }
-    }
-}
-
-@Composable
-private fun MarsPhotoCard(photo: MarsPhoto, onOpen: () -> Unit) {
+internal fun MarsPhotoCard(
+    photo: MarsPhoto,
+    onOpen: () -> Unit,
+    actions: @Composable () -> Unit = {},
+    footer: @Composable ColumnScope.() -> Unit = {}
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -154,21 +185,21 @@ private fun MarsPhotoCard(photo: MarsPhoto, onOpen: () -> Unit) {
                 )
                 photo.description?.let { description ->
                     Text(
-                        description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
+                        description, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = onOpen) {
-                    Text("View on NASA")
-                    Icon(
-                        Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = MarsOrange,
-                        modifier = Modifier.padding(start = 6.dp).size(16.dp)
-                    )
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = onOpen) {
+                        Text("View on NASA")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = MarsOrange,
+                            modifier = Modifier.padding(start = 6.dp).size(16.dp)
+                        )
+                    }
+                    actions()
                 }
+                footer()
             }
         }
     }

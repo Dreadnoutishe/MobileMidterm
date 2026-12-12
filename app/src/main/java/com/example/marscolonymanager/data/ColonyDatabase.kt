@@ -10,14 +10,18 @@ import androidx.room.RoomDatabase
         WorkOrderEntity::class,
         WorkOrderEventEntity::class,
         ExpeditionEntity::class,
-        MissionReportEntity::class
+        MissionReportEntity::class,
+        MarsPhotoEntity::class,
+        ArchiveRefreshEntity::class,
+        FieldNoteEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ColonyDatabase : RoomDatabase() {
     internal abstract fun workOrders(): WorkOrderDao
     internal abstract fun expedition(): ExpeditionDao
+    internal abstract fun marsArchive(): MarsArchiveDao
 
     companion object {
         @Volatile
@@ -29,7 +33,7 @@ abstract class ColonyDatabase : RoomDatabase() {
                     context.applicationContext,
                     ColonyDatabase::class.java,
                     "mars-colony.db"
-                ).build().also { instance = it }
+                ).addMigrations(MigrateArchiveFrom1To2).build().also { instance = it }
             }
     }
 }

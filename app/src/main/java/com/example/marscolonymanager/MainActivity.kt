@@ -1,9 +1,11 @@
 package com.example.marscolonymanager
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
@@ -21,7 +23,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,42 +41,74 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
-import com.example.marscolonymanager.data.ColonyDatabase
+import com.example.marscolonymanager.background.ArchiveNotifications
 import com.example.marscolonymanager.data.ColonyRepository
-import com.example.marscolonymanager.data.MarsArchiveRepository
 import com.example.marscolonymanager.data.WorkOrderRepository
-import com.example.marscolonymanager.data.remote.NasaImageApi
+import com.example.marscolonymanager.model.AccountAccess
 import com.example.marscolonymanager.model.ColonyState
 import com.example.marscolonymanager.ui.components.SectionLabel
 import com.example.marscolonymanager.ui.screens.*
 import com.example.marscolonymanager.ui.theme.*
+import com.example.marscolonymanager.viewmodel.AccountViewModel
 import com.example.marscolonymanager.viewmodel.ColonyViewModel
 import com.example.marscolonymanager.viewmodel.MarsArchiveViewModel
+import com.example.marscolonymanager.viewmodel.NotebookViewModel
 import com.example.marscolonymanager.viewmodel.WorkOrderFormViewModel
 import com.example.marscolonymanager.viewmodel.WorkOrderViewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val database by lazy { ColonyDatabase.getInstance(applicationContext) }
-    private val workOrders by lazy { WorkOrderRepository(database) }
-    private val marsArchiveRepository by lazy { MarsArchiveRepository(NasaImageApi.create()) }
-    private val marsArchiveFactory = viewModelFactory {
-        initializer { MarsArchiveViewModel(marsArchiveRepository) }
+    private val services get() = application as MarsColonyApplication
+    private val workOrders by lazy { WorkOrderRepository(services.database) }
+    private val accountModel: AccountViewModel by viewModels {
+        viewModelFactory { initializer { AccountViewModel(services.account) } }
     }
+    private val notebookModel: NotebookViewModel by viewModels {
+        viewModelFactory { initializer { NotebookViewModel(services.notebook) } }
+    }
+    private val marsArchiveFactory = viewModelFactory {
+        initializer { MarsArchiveViewModel(services.archive, services.archiveScheduler) }
+    }
+    private var openArchiveFromNotification by mutableStateOf(false)
     private val colonyViewModel: ColonyViewModel by viewModels {
         viewModelFactory {
-            initializer { ColonyViewModel(createSavedStateHandle(), ColonyRepository(database)) }
+            initializer { ColonyViewModel(createSavedStateHandle(), ColonyRepository(services.database)) }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent { MarsColonyManagerTheme { ColonyApp(colonyViewModel, workOrders, marsArchiveFactory) } }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        handleArchiveIntent(intent)
+        setContent {
+            MarsColonyManagerTheme {
+                ColonyApp(
+                    colonyViewModel, workOrders, marsArchiveFactory, accountModel, notebookModel,
+                    openArchiveFromNotification, onArchiveIntentHandled = { openArchiveFromNotification = false }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleArchiveIntent(intent)
+    }
+
+    private fun handleArchiveIntent(intent: Intent) {
+        if (intent.action == ArchiveNotifications.OPEN_ARCHIVE_ACTION) {
+            openArchiveFromNotification = true
+            intent.action = null
+        }
     }
 }
 
 private const val MARS_ARCHIVE = "mars_archive"
+private const val ACCOUNT = "account"
+private const val NOTEBOOK = "field_notebook"
 private const val MAINTENANCE = "maintenance"
 private const val NEW_ORDER = "maintenance/new"
 private const val ORDER_DETAIL = "maintenance/detail/{orderId}"
@@ -82,17 +120,25 @@ private data class ColonyTab(val route: String, val title: String, val icon: Ima
 private fun ColonyApp(
     viewModel: ColonyViewModel,
     workOrders: WorkOrderRepository,
-    marsArchiveFactory: ViewModelProvider.Factory
+    marsArchiveFactory: ViewModelProvider.Factory,
+    account: AccountViewModel,
+    notebook: NotebookViewModel,
+    openArchiveFromNotification: Boolean,
+    onArchiveIntentHandled: () -> Unit
 ) {
+    val access by account.access.collectAsStateWithLifecycle()
+    val notebookFeedback by notebook.feedback.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
     val expedition by viewModel.uiState.collectAsStateWithLifecycle()
     val colony = expedition.colony
     val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route ?: "colony"
     val isMaintenance = currentRoute.startsWith(MAINTENANCE)
-    val isArchive = currentRoute == MARS_ARCHIVE
-    val hasBack = isArchive || (isMaintenance && currentRoute != MAINTENANCE)
-    val isExpeditionTab = !isMaintenance && !isArchive
+    val hasBack = currentRoute in listOf(MARS_ARCHIVE, ACCOUNT, NOTEBOOK) ||
+        (isMaintenance && currentRoute != MAINTENANCE)
+    val isExpeditionTab = !isMaintenance && !hasBack
+    val compactLabels = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 310f
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var selectedCrewId by rememberSaveable { mutableIntStateOf(2) }
@@ -125,6 +171,36 @@ private fun ColonyApp(
         }
     }
 
+    fun openPage(route: String) {
+        if (currentRoute != route && !navController.popBackStack(route, inclusive = false)) {
+            navController.navigate(route) { launchSingleTop = true }
+        }
+    }
+
+    fun openPhoto(id: String) {
+        val uri = Uri.Builder().scheme("https").authority("images.nasa.gov")
+            .appendPath("details").appendPath(id).build()
+        try {
+            uriHandler.openUri(uri.toString())
+        } catch (_: IllegalArgumentException) {
+            showMessage("A browser is needed to open the NASA record.")
+        }
+    }
+
+    LaunchedEffect(openArchiveFromNotification) {
+        if (openArchiveFromNotification) {
+            openPage(MARS_ARCHIVE)
+            onArchiveIntentHandled()
+        }
+    }
+
+    LaunchedEffect(notebookFeedback) {
+        notebookFeedback?.let {
+            notebook.dismissFeedback()
+            showMessage(it)
+        }
+    }
+
     LaunchedEffect(colony?.isFinished, isExpeditionTab) {
         if (colony?.isFinished == true && !resultShown && isExpeditionTab) {
             resultShown = true
@@ -147,6 +223,8 @@ private fun ColonyApp(
 
     val screenTitle = when (currentRoute) {
         MARS_ARCHIVE -> "Mars Archive"
+        ACCOUNT -> if (access is AccountAccess.SignedIn) "Profile" else "Account"
+        NOTEBOOK -> "Field Notebook"
         NEW_ORDER -> "New work order"
         ORDER_DETAIL -> "Work order"
         EDIT_ORDER -> "Edit work order"
@@ -164,13 +242,23 @@ private fun ColonyApp(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasBack) {
-                            IconButton(onClick = { navController.popBackStack() }) {
+                            IconButton(onClick = {
+                                if (currentRoute == ACCOUNT) account.clearForm()
+                                navController.popBackStack()
+                            }) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = TextSecondary)
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            SectionLabel("MARS COLONY MANAGER", MarsOrange)
+                            if (!compactLabels || hasBack) SectionLabel("MARS COLONY MANAGER", MarsOrange)
                             Text(screenTitle, style = MaterialTheme.typography.titleLarge)
+                        }
+                        if (!hasBack) {
+                            IconButton(onClick = { openPage(ACCOUNT) }) {
+                                Icon(Icons.Rounded.AccountCircle,
+                                    contentDescription = if (access is AccountAccess.SignedIn) "Profile" else "Account",
+                                    tint = if (access is AccountAccess.SignedIn) MarsOrange else TextSecondary)
+                            }
                         }
                         if (isExpeditionTab) {
                             IconButton(onClick = { showHelp = true }) {
@@ -188,12 +276,20 @@ private fun ColonyApp(
                             tabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentRoute == tab.route,
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MarsOrange,
+                                        selectedTextColor = MarsOrange,
+                                        indicatorColor = MarsOrange.copy(alpha = .15f),
+                                        unselectedIconColor = TextSecondary,
+                                        unselectedTextColor = TextSecondary
+                                    ),
                                     onClick = { navigate(tab.route) },
                                     icon = { Icon(tab.icon, null) },
                                     label = {
                                         BasicText(
-                                            text = tab.title,
-                                            modifier = Modifier.padding(horizontal = 2.dp),
+                                            text = if (compactLabels && tab.route == MAINTENANCE) "Repairs" else tab.title,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                                .clearAndSetSemantics { contentDescription = tab.title },
                                             style = LocalTextStyle.current.copy(color = LocalContentColor.current, letterSpacing = 0.sp),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -214,7 +310,7 @@ private fun ColonyApp(
                                 it,
                                 onMissions = { navigate("missions") },
                                 onReports = { navigate("reports") },
-                                onArchive = { navController.navigate(MARS_ARCHIVE) { launchSingleTop = true } }
+                                onArchive = { openPage(MARS_ARCHIVE) }
                             )
                         }
                     }
@@ -240,20 +336,27 @@ private fun ColonyApp(
                     }
                     composable(MARS_ARCHIVE) {
                         val screenModel: MarsArchiveViewModel = viewModel(factory = marsArchiveFactory)
-                        val state by screenModel.uiState.collectAsStateWithLifecycle()
-                        val uriHandler = LocalUriHandler.current
-                        MarsArchiveScreen(
-                            state = state,
-                            onReload = screenModel::loadPhotos,
-                            onOpenPhoto = { id ->
-                                val uri = Uri.Builder().scheme("https").authority("images.nasa.gov")
-                                    .appendPath("details").appendPath(id).build()
-                                try {
-                                    uriHandler.openUri(uri.toString())
-                                } catch (_: IllegalArgumentException) {
-                                    showMessage("A browser is needed to open the NASA record.")
-                                }
+                        MarsArchiveRoute(
+                            model = screenModel, notebook = notebook, access = access,
+                            onOpenPhoto = ::openPhoto,
+                            onNotebook = { openPage(if (access is AccountAccess.SignedIn) NOTEBOOK else ACCOUNT) }
+                        )
+                    }
+                    composable(ACCOUNT) {
+                        AccountRoute(
+                            model = account, access = access,
+                            onNotebook = { openPage(NOTEBOOK) },
+                            onGuest = {
+                                account.clearForm()
+                                navController.popBackStack()
                             }
+                        )
+                    }
+                    composable(NOTEBOOK) {
+                        FieldNotebookRoute(
+                            model = notebook, access = access, onOpenPhoto = ::openPhoto,
+                            onAccount = { openPage(ACCOUNT) },
+                            onArchive = { openPage(MARS_ARCHIVE) }
                         )
                     }
                     composable(MAINTENANCE) {

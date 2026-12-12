@@ -1,5 +1,6 @@
 package com.example.marscolonymanager.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.marscolonymanager.model.*
 import com.example.marscolonymanager.ui.components.*
@@ -23,23 +25,26 @@ fun DashboardScreen(
     onReports: () -> Unit,
     onArchive: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        SectionLabel("ARES-1 / SURVIVAL EXPEDITION", MarsOrange)
-        Text("Seven sols.\nOne colony.", style = MaterialTheme.typography.headlineLarge)
-        ColonyPanel {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column { SectionLabel(if (colony.isFinished) "EXPEDITION COMPLETE" else "CURRENT MARTIAN DAY"); Text("Sol ${colony.sol} / 7", style = MaterialTheme.typography.headlineMedium) }
-                Surface(color = (if (colony.hasWon) FoodColor else if (!colony.isOperational) CriticalColor else MarsOrange).copy(alpha = .12f), shape = RoundedCornerShape(10.dp)) {
-                    Text(if (colony.hasWon) "SURVIVED" else colony.status.name, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall,
-                        color = if (colony.hasWon) FoodColor else if (!colony.isOperational) CriticalColor else MarsOrange)
-                }
-            }
-            MarsLandscape(Modifier.fillMaxWidth().height(115.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(ColonyRules.TARGET_SOLS) { index -> Box(Modifier.weight(1f).height(5.dp).background(
-                    if (index < colony.completedSols) MarsOrange else SpaceSurfaceVariant, RoundedCornerShape(5.dp))) }
-            }
-            Text("${colony.completedSols} of 7 sols completed · ${colony.researchPoints} research", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        ExpeditionOverview(colony)
+        ColonyReserves(colony)
+        if (colony.missionInProgress) MissionProgressCard(colony)
+        Button(
+            onClick = if (colony.isFinished) onReports else onMissions,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(if (colony.isFinished) Icons.Rounded.History else Icons.Rounded.RocketLaunch, null)
+            Spacer(Modifier.width(8.dp))
+            Text(when {
+                colony.isFinished -> "View expedition results"
+                colony.missionInProgress -> "View active mission"
+                else -> "Plan the next mission"
+            })
         }
         OutlinedButton(
             onClick = onArchive,
@@ -50,19 +55,6 @@ fun DashboardScreen(
             Spacer(Modifier.width(8.dp))
             Text("Browse Mars Archive")
         }
-        SectionLabel("COLONY RESERVES")
-        BoxWithConstraints {
-            if (maxWidth >= 320.dp) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ResourceCard("Oxygen", colony.oxygen, Modifier.weight(1f))
-                ResourceCard("Energy", colony.energy, Modifier.weight(1f))
-                ResourceCard("Food", colony.food, Modifier.weight(1f))
-            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ResourceCard("Oxygen", colony.oxygen, Modifier.fillMaxWidth())
-                ResourceCard("Energy", colony.energy, Modifier.fillMaxWidth())
-                ResourceCard("Food", colony.food, Modifier.fillMaxWidth())
-            }
-        }
-        if (colony.missionInProgress) MissionProgressCard(colony)
         ColonyPanel {
             SectionLabel(if (colony.isFinished) "EXPEDITION OUTCOME" else "YOUR OBJECTIVE", MarsOrange)
             Text(when { colony.hasWon -> "Ares-1 survived all seven sols. Your colony has a future."
@@ -73,14 +65,77 @@ fun DashboardScreen(
                 Text("Matching skills earn +8 supplies and +25 research. A leader rests during the following mission.", color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        Button(onClick = if (colony.isFinished) onReports else onMissions,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) {
-            Icon(if (colony.isFinished) Icons.Rounded.History else Icons.Rounded.RocketLaunch, null)
-            Spacer(Modifier.width(8.dp)); Text(if (colony.isFinished) "View expedition results" else if (colony.missionInProgress) "View active mission" else "Plan the next mission")
-        }
         colony.reports.lastOrNull()?.let { report ->
             TextButton(onClick = onReports, modifier = Modifier.fillMaxWidth()) { Text("Last mission: ${report.missionName}") }
         }
-        Text("Time advances only when a mission completes. You can take your time planning.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun ExpeditionOverview(colony: ColonyState) {
+    val statusColor = when {
+        colony.hasWon || colony.status == ColonyStatus.OPERATIONAL -> FoodColor
+        colony.status == ColonyStatus.WARNING -> EnergyColor
+        else -> CriticalColor
+    }
+    Surface(
+        color = SpaceSurface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, SpaceOutline)
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    SectionLabel(colony.name, MarsOrange)
+                    Text("Sol ${colony.sol} / ${ColonyRules.TARGET_SOLS}", style = MaterialTheme.typography.headlineMedium)
+                }
+                Surface(color = statusColor.copy(alpha = .12f), shape = RoundedCornerShape(12.dp)) {
+                    Text(
+                        if (colony.hasWon) "Survived" else colony.status.name.lowercase().replaceFirstChar { it.uppercase() },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = statusColor
+                    )
+                }
+            }
+            MarsLandscape(Modifier.fillMaxWidth().height(106.dp))
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    repeat(ColonyRules.TARGET_SOLS) { index ->
+                        val color = if (index < colony.completedSols) MarsOrange else SpaceOutline
+                        Box(Modifier.weight(1f).height(5.dp).background(color, RoundedCornerShape(5.dp)))
+                    }
+                }
+                Text(
+                    "${colony.completedSols} of ${ColonyRules.TARGET_SOLS} sols completed · ${colony.researchPoints} research",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColonyReserves(colony: ColonyState) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        if (maxWidth >= 270.dp * fontScale) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResourceCard("Oxygen", colony.oxygen, Modifier.weight(1f))
+                ResourceCard("Energy", colony.energy, Modifier.weight(1f))
+                ResourceCard("Food", colony.food, Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResourceCard("Oxygen", colony.oxygen, Modifier.fillMaxWidth())
+                ResourceCard("Energy", colony.energy, Modifier.fillMaxWidth())
+                ResourceCard("Food", colony.food, Modifier.fillMaxWidth())
+            }
+        }
     }
 }

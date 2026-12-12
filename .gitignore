@@ -16,3 +16,5 @@ build/
 .externalNativeBuild
 .cxx
 local.properties
+/backend/data/
+/backend/__pycache__/

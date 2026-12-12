@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,26 +72,69 @@ fun missionColor(id: Int): Color = when (id) { 1 -> OxygenColor; 2 -> EnergyColo
 /** Native vector artwork, so there are no remote images or extra asset dependencies. */
 @Composable fun MarsLandscape(modifier: Modifier = Modifier) {
     Canvas(modifier.semantics { contentDescription = "Ares-1 habitat under the Martian sky" }) {
-        val w = size.width; val h = size.height
-        repeat(22) { i ->
-            drawCircle(TextSecondary.copy(alpha = .45f), if (i % 4 == 0) 2f else 1f,
-                Offset(w * ((i * 37 % 101) / 101f), h * ((i * 13 % 59) / 100f)))
+        val w = size.width
+        val h = size.height
+        val sun = Offset(w * .77f, h * .45f)
+        drawRect(Brush.verticalGradient(listOf(SpaceSurface, Color(0xFF543B4B), Color(0xFFE47F50))))
+        drawRect(Brush.radialGradient(
+            listOf(MarsOrange.copy(alpha = .52f), Color.Transparent), center = sun, radius = h * .45f
+        ))
+        repeat(32) { index ->
+            val position = Offset(w * ((index * 37 % 101) / 101f), h * ((index * 13 % 47) / 100f))
+            drawCircle(TextPrimary.copy(alpha = .6f), if (index % 5 == 0) 1.dp.toPx() else .5.dp.toPx(), position)
         }
-        drawCircle(MarsOrange.copy(alpha = .08f), h * .5f, Offset(w * .79f, h * .28f))
-        drawCircle(MarsOrange.copy(alpha = .5f), h * .15f, Offset(w * .79f, h * .28f), style = Stroke(1.5f))
+        drawCircle(Color(0xFFFFD49D), h * .19f, sun)
         val ridge = Path().apply {
-            moveTo(0f, h * .72f); lineTo(w * .17f, h * .56f); lineTo(w * .35f, h * .76f)
-            lineTo(w * .66f, h * .48f); lineTo(w, h * .72f); lineTo(w, h); lineTo(0f, h); close()
+            moveTo(0f, h * .58f)
+            lineTo(w * .13f, h * .42f)
+            lineTo(w * .22f, h * .55f)
+            lineTo(w * .35f, h * .49f)
+            lineTo(w * .49f, h * .67f)
+            lineTo(w * .68f, h * .54f)
+            lineTo(w * .80f, h * .61f)
+            lineTo(w * .93f, h * .40f)
+            lineTo(w, h * .48f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
         }
-        drawPath(ridge, MarsDarkOrange.copy(alpha = .18f))
-        val ground = Path().apply { moveTo(0f, h * .9f); quadraticTo(w * .5f, h * .72f, w, h * .89f); lineTo(w, h); lineTo(0f, h); close() }
-        drawPath(ground, MarsDarkOrange.copy(alpha = .22f))
-        drawArc(OxygenColor.copy(alpha = .28f), 180f, 180f, true, Offset(w * .15f, h * .36f), Size(w * .42f, h * .9f))
-        drawArc(OxygenColor.copy(alpha = .7f), 180f, 180f, false, Offset(w * .15f, h * .36f), Size(w * .42f, h * .9f), style = Stroke(2f))
-        drawRoundRect(SpaceSurfaceVariant, Offset(w * .24f, h * .66f), Size(w * .25f, h * .18f), androidx.compose.ui.geometry.CornerRadius(4f))
-        repeat(4) { i -> drawRect(EnergyColor.copy(alpha = .9f), Offset(w * (.27f + i * .05f), h * .7f), Size(w * .025f, h * .06f)) }
-        drawLine(MarsOrange, Offset(w * .63f, h * .82f), Offset(w * .63f, h * .49f), 2f)
-        drawLine(MarsOrange, Offset(w * .63f, h * .49f), Offset(w * .71f, h * .44f), 2f)
-        drawCircle(OxygenColor, 4f, Offset(w * .71f, h * .44f))
+        drawPath(ridge, Color(0xFFB95E47))
+        val terrain = Path().apply {
+            moveTo(0f, h * .66f)
+            quadraticTo(w * .20f, h * .52f, w * .48f, h * .74f)
+            quadraticTo(w * .65f, h * .82f, w, h * .57f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(terrain, Color(0xFF743E3D))
+
+        // Anchor the habitat to the horizon and keep its proportions on wide displays.
+        val base = Offset(w * .32f, h * .83f)
+        val radius = minOf(w * .17f, h * .43f)
+        val domeSize = Size(radius * 2, radius * 1.6f)
+        val domeOrigin = Offset(base.x - radius, base.y - domeSize.height / 2)
+        val glass = Brush.verticalGradient(listOf(Color(0xFF6396AC), SpaceSurface), domeOrigin.y, base.y)
+        drawArc(glass, 180f, 180f, true, domeOrigin, domeSize)
+        drawArc(OxygenColor, 180f, 180f, false, domeOrigin, domeSize, style = Stroke(1.dp.toPx()))
+        drawArc(OxygenColor.copy(alpha = .6f), 180f, 180f, false,
+            domeOrigin + Offset(radius * .5f, 0f), domeSize.copy(width = radius), style = Stroke(1.dp.toPx()))
+        drawRect(SpaceSurface, Offset(base.x - radius * .75f, base.y - h * .17f), Size(radius * 1.5f, h * .18f))
+        repeat(5) { index ->
+            val x = base.x + radius * (index * .27f - .62f)
+            drawRect(EnergyColor, Offset(x, base.y - h * .13f), Size(radius * .16f, h * .07f))
+        }
+        val beacon = Offset(base.x + radius * 1.36f, h * .34f)
+        drawLine(SpaceBackground, beacon, Offset(beacon.x, base.y), 2.dp.toPx())
+        drawCircle(MarsOrange, 2.dp.toPx(), beacon)
+        val foreground = Path().apply {
+            moveTo(0f, h * .75f)
+            quadraticTo(w * .27f, h * .85f, w * .56f, h * .79f)
+            quadraticTo(w * .76f, h * .71f, w, h * .83f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(foreground, Brush.verticalGradient(listOf(Color(0xFF412E38), SpaceSurface), h * .75f, h))
     }
 }
